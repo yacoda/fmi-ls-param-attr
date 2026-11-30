@@ -1,0 +1,292 @@
+= FMI Layered Standard for Parameter-Dependent Variable Attributes (fmi-ls-param-attr)
+Joris Gillis
+:sectnums:
+:sectnumlevels: 3
+:toc: left
+:toc-title: Contents
+:toclevels: 2
+:idprefix:
+:idseparator: -
+:xrefstyle: short
+:source-highlighter: highlightjs
+:nofooter:
+:icons: font
+:fmi: https://fmi-standard.org/docs/3.0.2/
+:modelica: https://specification.modelica.org/maint/3.6/
+:revnumber: 0.1.0-alpha.1
+
+[IMPORTANT]
+====
+This is a prototype for discussion.
+It is not a product of the Modelica Association Project FMI and is not endorsed by it.
+Everything in it can change.
+====
+
+== Introduction
+
+=== The Modelica rule
+
+In Modelica the attributes `min`, `max` and `nominal` of a variable are parameters.
+The predefined type `Real` is specified as ({modelica}class-predefined-types-and-declarations.html#real-type[Modelica 3.6, section 4.8.1])
+
+[source,modelica]
+----
+type Real
+  ...
+  parameter RealType min = -Inf, max = +Inf; // Inf denotes a large value
+  ...
+  parameter RealType nominal;                // Nominal value
+  ...
+equation
+  assert(min <= <value> and <value> <= max, "Variable value out of limit");
+end Real;
+----
+
+and `Integer` and enumeration types have `min` and `max` in the same way.
+An attribute is set with a modifier, a binding equation, for which the general variability rule holds ({modelica}operators-and-expressions.html#variability-of-expressions[section 3.8]):
+
+[quote]
+For an assignment `v := expr` or binding equation `v = expr`, `v` must be declared to be at least as variable as `expr`.
+
+So the value of an attribute is a {modelica}operators-and-expressions.html#parameter-expressions[parameter expression]: it can depend on parameters, and on nothing that changes during a simulation.
+This is legal Modelica:
+
+[source,modelica]
+----
+parameter Real h_b = 0.5 "Level of the outlet";
+parameter Real h_t = 3.0 "Level of the top of the tank";
+Real h(min = h_b, max = h_t, nominal = h_t - h_b) "Water level";
+----
+
+=== The gap in FMI
+
+In FMI 3.0 the attributes `min`, `max` and `nominal` are literal numbers in the {fmi}#modelDescription.xml[`modelDescription.xml`].
+An exporter of the model above can only write the values for the default parameters, `min="0.5" max="3.0" nominal="2.5"`.
+As soon as an importer changes `h_b` or `h_t`, these literals are wrong, and the importer cannot know it.
+
+This matters most to importers that act on the attributes: optimizers that use `min` and `max` as bounds, and solvers that use `nominal` for scaling.
+
+=== Intent
+
+This layered standard brings FMI in line with the Modelica rule: the `min`, `max` and `nominal` of a variable of an FMU can depend on the parameters of the FMU, exactly as far as Modelica allows.
+
+* The attributes can depend on parameters only, not on time, states or inputs, as in Modelica. A limit that varies along a trajectory is a constraint of the model, not an attribute of a variable, and is out of scope.
+* It applies to any FMI 3.0 FMU. It does not depend on FMI-LS-DAE, and can be combined with it.
+* It adds no functions to the FMI API and no elements to the `modelDescription.xml`. An importer that does not know this layered standard sees a valid FMI 3.0 FMU.
+* The `start` attribute is out of scope.
+* The layered standard is not specific to Modelica: any exporter whose attributes depend on parameters can use it.
+
+== Concepts
+
+=== Attribute variables
+
+An _attribute variable_ is a variable in {fmi}#ModelVariables[`<ModelVariables>`] whose value is the value of an attribute of another variable, the _target variable_.
+The <<manifest,manifest>> lists, per target variable, the attribute variables of its `min`, `max` and `nominal`.
+
+An attribute variable
+
+* shall have variability `constant`, `fixed` or `tunable`,
+* shall be of the same variable type as the target variable, for example both `Float64`, and for an enumeration of the same `declaredType`,
+* shall not be the target variable itself.
+
+No causality is prescribed.
+Typically an attribute variable is a parameter (`h(min = h_b)`) or a calculated parameter that the exporter adds for an expression (`h(nominal = h_t - h_b)`).
+
+`Min` and `Max` are allowed for target variables of floating point, integer and enumeration types, `Nominal` for target variables of floating point types.
+These are the types that have the attributes in FMI 3.0 and in Modelica.
+
+[NOTE]
+====
+The variability rule is the Modelica rule in FMI terms.
+A Modelica parameter is exported with variability `fixed` or `tunable`, and a Modelica constant with variability `constant`.
+A variable of such a variability cannot depend on time, states or inputs, so its value is a parameter expression.
+====
+
+=== Meaning of the attributes
+
+The meaning of `min`, `max` and `nominal` is the one of FMI 3.0.
+Only the source of the number changes.
+In particular, {fmi}#min-max-violations[`min` and `max`] define the region in which the FMU is designed to operate, and an FMU should not rely on the range being observed.
+This agrees with the `assert` of the Modelica definition: a value outside the range is outside the validity of the model.
+
+The value of a `Nominal` attribute variable shall be positive.
+
+[NOTE]
+====
+Whether an importer treats `min` and `max` as bounds to enforce, as optimizers commonly do, or as conditions to monitor, as in a Modelica simulation, is up to the importer, as in FMI 3.0.
+====
+
+=== Reading the values
+
+An importer reads the value of an attribute variable with `fmi3Get{VariableType}`, as for any other variable.
+
+* The value is defined from {fmi}#InitializationMode[*Initialization Mode*] on, once the parameters it depends on are set.
+* The value of an attribute variable with variability `constant` or `fixed` does not change after *Initialization Mode*.
+* The value of an attribute variable with variability `tunable` can change when a tunable parameter is changed. An importer that uses the attribute should read it again after it changes tunable parameters.
+
+Attribute variables that are calculated parameters are listed as `<InitialUnknown>` in the model structure, as FMI 3.0 requires.
+Their `dependencies` tell the importer which parameters an attribute depends on.
+
+=== Literal attributes in the modelDescription.xml
+
+A target variable can also have the attribute as a literal in the `modelDescription.xml`.
+The literal should then be the value of the attribute variable for the start values of the parameters, so that importers that do not know this layered standard see a consistent FMU.
+
+An importer that supports this layered standard shall use the value of the attribute variable and ignore the literal.
+
+=== Attributes that are not given
+
+An attribute of a variable is _given_ if the manifest has an attribute variable for it, or if it is a literal in the `modelDescription.xml`.
+Otherwise the defaults of FMI 3.0 apply.
+
+[NOTE]
+====
+An importer can so tell `nominal = 1` in the model from no `nominal` at all, for example to derive a nominal value itself in the latter case.
+====
+
+=== Array variables
+
+For a target variable that is an array, an attribute variable is either
+
+* a scalar, whose value applies to all elements, or
+* an array with the same `<Dimension>` elements as the target variable, whose elements apply elementwise.
+
+=== Nominals of continuous states
+
+For a continuous state, {fmi}#fmi3GetNominalsOfContinuousStates[`fmi3GetNominalsOfContinuousStates`] already returns a nominal value at run time.
+If a continuous state has a `Nominal` attribute variable, both shall give the same value.
+
+[[manifest]]
+== Layered Standard Manifest File
+
+The manifest shall be stored inside the FMU at the path `/extra/com.yacoda.fmi-ls-param-attr/fmi-ls-manifest.xml`.
+Its schema is `schema/fmi3LayeredStandardParamAttrManifest.xsd`.
+
+[NOTE]
+====
+The reverse domain name is the one of the prototype.
+It would change to `org.fmi-standard` if the Modelica Association Project FMI adopted the layered standard.
+====
+
+The root element is `<fmiParamAttrManifest>` with the attributes
+
+[cols="2,3,4",options="header"]
+|====
+|Attribute
+|Value
+|Description
+
+|`fmi-ls:fmi-ls-name`
+|`com.yacoda.fmi-ls-param-attr`
+|Name of the layered standard in reverse domain name notation.
+
+|`fmi-ls:fmi-ls-version`
+|`0.1.0-alpha.1`
+|Version of the layered standard, using semantic versioning.
+
+|`fmi-ls:fmi-ls-description`
+|`Layered standard for parameter-dependent variable attributes in FMI.`
+|Brief description of the layered standard.
+|====
+
+and the child elements
+
+[cols="2,7",options="header"]
+|====
+|Element
+|Description
+
+|`<Variable>`
+|One element per target variable. Its attribute `valueReference` is the value reference of the target variable. A target variable has at most one `<Variable>` element.
+
+|`<Annotations>`
+|Optional annotations.
+|====
+
+A `<Variable>` element has at least one of the following child elements, each at most once and in any order.
+The attribute `valueReference` of each is the value reference of the attribute variable.
+
+[cols="2,7",options="header"]
+|====
+|Element
+|Description
+
+|`<Min>`
+|The attribute variable of the `min` attribute.
+
+|`<Max>`
+|The attribute variable of the `max` attribute.
+
+|`<Nominal>`
+|The attribute variable of the `nominal` attribute.
+|====
+
+== Example
+
+The reference FMU `Tank` in `reference-FMUs/Tank` is a Model Exchange FMU for the model
+
+[source,modelica]
+----
+model Tank
+  parameter Real A = 2.0 "Surface area";
+  parameter Real c = 0.4 "Outflow coefficient";
+  parameter Real h_b = 0.5 "Level of the outlet";
+  parameter Real h_t = 3.0 "Level of the top of the tank";
+  input Real q_in(min = 0) "Inflow";
+  Real h(min = h_b, max = h_t, nominal = h_t - h_b, start = 1.0, fixed = true) "Water level";
+  output Real q_out(min = 0, max = c*(h_t - h_b)) "Outflow";
+equation
+  A*der(h) = q_in - q_out;
+  q_out = c*(h - h_b);
+end Tank;
+----
+
+The parameters `h_b` and `h_t` are the attribute variables of the `min` and `max` of `h`.
+For the two expressions the FMU has the calculated parameters `h_range` and `q_out_max`:
+
+[source,xml]
+----
+<Float64 name="h" valueReference="1" initial="exact" start="1.0"
+  min="0.5" max="3.0" nominal="2.5"/>
+<Float64 name="q_out" valueReference="4" causality="output" min="0.0" max="1.0"/>
+<Float64 name="c" valueReference="6" causality="parameter" variability="tunable" start="0.4"/>
+<Float64 name="h_b" valueReference="7" causality="parameter" variability="fixed" start="0.5"/>
+<Float64 name="h_t" valueReference="8" causality="parameter" variability="fixed" start="3.0"/>
+<Float64 name="h_range" valueReference="9" causality="calculatedParameter" variability="fixed"/>
+<Float64 name="q_out_max" valueReference="10" causality="calculatedParameter" variability="tunable"/>
+----
+
+The manifest is
+
+[source,xml]
+----
+<fmiParamAttrManifest
+  xmlns:fmi-ls="http://fmi-standard.org/fmi-ls-manifest"
+  fmi-ls:fmi-ls-name="com.yacoda.fmi-ls-param-attr"
+  fmi-ls:fmi-ls-version="0.1.0-alpha.1"
+  fmi-ls:fmi-ls-description="Layered standard for parameter-dependent variable attributes in FMI.">
+  <Variable valueReference="1">    <!-- h -->
+    <Min valueReference="7"/>      <!-- h_b -->
+    <Max valueReference="8"/>      <!-- h_t -->
+    <Nominal valueReference="9"/>  <!-- h_range -->
+  </Variable>
+  <Variable valueReference="4">    <!-- q_out -->
+    <Max valueReference="10"/>     <!-- q_out_max -->
+  </Variable>
+</fmiParamAttrManifest>
+----
+
+The `min` of `q_out` and of `q_in` are constants in the model.
+They stay literals in the `modelDescription.xml` and need no entry in the manifest.
+
+An importer that sets `h_b = 1` and `h_t = 5` in *Initialization Mode* reads `1`, `5` and `4` for the `min`, `max` and `nominal` of `h`, and `1.6` for the `max` of `q_out`.
+`q_out_max` is tunable because `c` is: after the importer sets `c = 0.5` in *Event Mode*, the `max` of `q_out` reads `2`.
+
+== Open questions
+
+. *Tunable attribute variables.* A Modelica parameter can be exported as a tunable parameter, which makes an attribute that depends on it piecewise constant over a simulation. Restricting attribute variables to `constant` and `fixed` would be simpler for importers, but would not cover such parameters.
+. *Variability of the target variable.* Should an attribute variable be allowed a higher variability than its target variable, for example a `tunable` limit on a `fixed` parameter?
+. *Sign of `nominal`.* Modelica does not restrict the sign of `nominal`, and tools use its absolute value. This draft requires a positive value, as `fmi3GetNominalsOfContinuousStates` does, so an exporter may have to add a variable for the absolute value.
+. *The `start` attribute.* In Modelica `start` is a parameter too. FMI 3.0 covers a start value that depends on parameters with `initial="calculated"`, which loses the guess value of an iteration variable. It is left out of this draft.
+. *Derivatives.* An optimizer may want the derivative of an attribute with respect to the parameters. The `dependencies` of the `<InitialUnknown>` give the structure, and directional derivatives the values, if the FMU provides them. Is that enough?
+. *Where this belongs.* A layered standard of its own, a part of another layered standard, or a change to the FMI core in which `min`, `max` and `nominal` can reference a variable.

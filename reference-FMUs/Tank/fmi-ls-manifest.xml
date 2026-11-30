@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fmiParamAttrManifest
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:noNamespaceSchemaLocation="../../schema/fmi3LayeredStandardParamAttrManifest.xsd"
+  xmlns:fmi-ls="http://fmi-standard.org/fmi-ls-manifest"
+  fmi-ls:fmi-ls-name="com.yacoda.fmi-ls-param-attr"
+  fmi-ls:fmi-ls-version="0.1.0-alpha.1"
+  fmi-ls:fmi-ls-description="Layered standard for parameter-dependent variable attributes in FMI."
+>
+  <!-- h(min = h_b, max = h_t, nominal = h_t - h_b) -->
+  <Variable valueReference="1">
+    <Min valueReference="7" />     <!-- h_b, a parameter -->
+    <Max valueReference="8" />     <!-- h_t, a parameter -->
+    <Nominal valueReference="9" /> <!-- h_range = h_t - h_b, a calculated parameter -->
+  </Variable>
+
+  <!-- q_out(max = c*(h_t - h_b)); its min = 0 is a literal in the modelDescription.xml -->
+  <Variable valueReference="4">
+    <Max valueReference="10" />    <!-- q_out_max, a tunable calculated parameter -->
+  </Variable>
+</fmiParamAttrManifest>

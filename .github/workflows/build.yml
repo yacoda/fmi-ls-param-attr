@@ -1,0 +1,82 @@
+name: Build and test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validate-xml:
+    name: Validate XML against XSD
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Install xmllint
+        run: sudo apt-get install -y --no-install-recommends libxml2-utils
+
+      - name: Download FMI 3.0 schemas
+        run: |
+          mkdir fmi3-schema
+          for f in fmi3Annotation fmi3AttributeGroups fmi3BuildDescription fmi3InterfaceType \
+                   fmi3LayeredStandardManifest fmi3ModelDescription fmi3Terminal \
+                   fmi3TerminalsAndIcons fmi3Type fmi3Unit fmi3Variable fmi3VariableDependency; do
+            curl -sSfL "https://raw.githubusercontent.com/modelica/fmi-standard/v3.0.2/schema/${f}.xsd" \
+              -o "fmi3-schema/${f}.xsd"
+          done
+
+      - name: Validate manifest files
+        run: find . -name "fmi-ls-manifest*.xml" | xargs xmllint --noout --schema schema/fmi3LayeredStandardParamAttrManifest.xsd --path fmi3-schema
+
+      - name: Validate modelDescription.xml files
+        run: find reference-FMUs -name "modelDescription.xml" | xargs xmllint --noout --schema fmi3-schema/fmi3ModelDescription.xsd
+
+  reference-fmus:
+    name: Build and test reference FMUs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.x'
+
+      - name: Build
+        run: |
+          cmake -S reference-FMUs -B build/cmake
+          cmake --build build/cmake
+
+      - name: Check the manifest rules
+        run: python3 tools/check_manifest.py build/cmake/fmus/Tank.fmu
+
+      - name: Test
+        run: |
+          pip install fmpy pytest
+          pytest .ci/test_tank.py -v
+        env:
+          TANK_FMU: build/cmake/fmus/Tank.fmu
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: reference-FMUs-x86_64-linux
+          path: build/cmake/fmus
+          if-no-files-found: error
+
+  specification:
+    name: Build specification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Build HTML
+        run: |
+          mkdir -p build/docs
+          docker run --rm -u $(id -u):$(id -g) -v $PWD:/documents/ asciidoctor/docker-asciidoctor \
+            asciidoctor --destination-dir /documents/build/docs --failure-level WARN --verbose docs/index.adoc
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: specification
+          path: build/docs
+          if-no-files-found: error
