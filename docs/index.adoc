@@ -85,21 +85,20 @@ The <<manifest,manifest>> lists, per target variable, the attribute variables of
 
 An attribute variable
 
-* shall have variability `constant`, `fixed` or `tunable`,
+* shall have causality `parameter`, `calculatedParameter` or `structuralParameter`, and so variability `fixed` or `tunable`,
 * shall be of the same variable type as the target variable, for example both `Float64`, and for an enumeration of the same `declaredType`,
 * shall not be the target variable itself.
 
-No causality is prescribed.
-Typically an attribute variable is a parameter (`h(min = h_b)`) or a calculated parameter that the exporter adds for an expression (`h(nominal = h_t - h_b)`).
+An attribute variable is a parameter where the attribute is one (`h(min = h_b)`), and a calculated parameter that the exporter adds where it is an expression (`h(nominal = h_t - h_b)`).
+An attribute with a constant value needs no attribute variable: it is a literal in the `modelDescription.xml`.
 
 `Min` and `Max` are allowed for target variables of floating point, integer and enumeration types, `Nominal` for target variables of floating point types.
 These are the types that have the attributes in FMI 3.0 and in Modelica.
 
 [NOTE]
 ====
-The variability rule is the Modelica rule in FMI terms.
-A Modelica parameter is exported with variability `fixed` or `tunable`, and a Modelica constant with variability `constant`.
-A variable of such a variability cannot depend on time, states or inputs, so its value is a parameter expression.
+The causality rule is the Modelica rule in FMI terms.
+A parameter or calculated parameter of an FMU cannot depend on time, states or inputs, so its value is a parameter expression.
 ====
 
 === Meaning of the attributes
@@ -121,11 +120,21 @@ Whether an importer treats `min` and `max` as bounds to enforce, as optimizers c
 An importer reads the value of an attribute variable with `fmi3Get{VariableType}`, as for any other variable.
 
 * The value is defined from {fmi}#InitializationMode[*Initialization Mode*] on, once the parameters it depends on are set.
-* The value of an attribute variable with variability `constant` or `fixed` does not change after *Initialization Mode*.
+* The value of an attribute variable with variability `fixed` does not change after *Initialization Mode*.
 * The value of an attribute variable with variability `tunable` can change when a tunable parameter is changed. An importer that uses the attribute should read it again after it changes tunable parameters.
 
 Attribute variables that are calculated parameters are listed as `<InitialUnknown>` in the model structure, as FMI 3.0 requires.
 Their `dependencies` tell the importer which parameters an attribute depends on.
+
+=== Checking min and max
+
+As in FMI 3.0, it is the importer that checks values against `min` and `max`, if it does so.
+What changes is when the limits are known.
+
+* The `modelDescription.xml` alone does not give them. A check before instantiation can only use the literals, which hold for the start values of the parameters.
+* The limits are known from *Initialization Mode* on, once the parameters they depend on are set. This is the earliest point to check the values that the importer sets, such as inputs and parameters.
+* After the importer changes a tunable parameter, it reads the limits that depend on it again, and checks against the new values.
+* The values that the FMU computes, such as states, outputs and local variables, are checked as in FMI 3.0, against the current limits.
 
 === Literal attributes in the modelDescription.xml
 
@@ -284,7 +293,7 @@ An importer that sets `h_b = 1` and `h_t = 5` in *Initialization Mode* reads `1`
 
 == Open questions
 
-. *Tunable attribute variables.* A Modelica parameter can be exported as a tunable parameter, which makes an attribute that depends on it piecewise constant over a simulation. Restricting attribute variables to `constant` and `fixed` would be simpler for importers, but would not cover such parameters.
+. *Tunable attribute variables.* A Modelica parameter can be exported as a tunable parameter, which makes an attribute that depends on it piecewise constant over a simulation. Restricting attribute variables to variability `fixed` would be simpler for importers, but would not cover such parameters.
 . *Variability of the target variable.* Should an attribute variable be allowed a higher variability than its target variable, for example a `tunable` limit on a `fixed` parameter?
 . *Sign of `nominal`.* Modelica does not restrict the sign of `nominal`, and tools use its absolute value. This draft requires a positive value, as `fmi3GetNominalsOfContinuousStates` does, so an exporter may have to add a variable for the absolute value.
 . *The `start` attribute.* In Modelica `start` is a parameter too. FMI 3.0 covers a start value that depends on parameters with `initial="calculated"`, which loses the guess value of an iteration variable. It is left out of this draft.

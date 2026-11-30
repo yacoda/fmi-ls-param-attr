@@ -15,12 +15,7 @@ LS_NAMESPACE = "{http://fmi-standard.org/fmi-ls-manifest}"
 
 FLOAT_TYPES = {"Float32", "Float64"}
 INTEGER_TYPES = {"Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64"}
-ATTRIBUTE_VARIABILITIES = {"constant", "fixed", "tunable"}
-
-
-def variability(variable):
-    default = "continuous" if variable.tag in FLOAT_TYPES else "discrete"
-    return variable.get("variability", default)
+ATTRIBUTE_CAUSALITIES = {"parameter", "calculatedParameter", "structuralParameter"}
 
 
 def dimensions(variable):
@@ -71,9 +66,10 @@ def check(model_description, manifest):
             elif target.tag == "Enumeration" and holder.get("declaredType") != target.get("declaredType"):
                 errors.append(f"{what}: '{holder.get('name')}' has declaredType "
                               f"{holder.get('declaredType')}, expected {target.get('declaredType')}")
-            if variability(holder) not in ATTRIBUTE_VARIABILITIES:
-                errors.append(f"{what}: '{holder.get('name')}' has variability "
-                              f"{variability(holder)}, expected constant, fixed or tunable")
+            if holder.get("causality", "local") not in ATTRIBUTE_CAUSALITIES:
+                errors.append(f"{what}: '{holder.get('name')}' has causality "
+                              f"{holder.get('causality', 'local')}, expected parameter, "
+                              f"calculatedParameter or structuralParameter")
             if dimensions(holder) and dimensions(holder) != dimensions(target):
                 errors.append(f"{what}: '{holder.get('name')}' is neither a scalar nor "
                               f"of the dimensions of the variable")
