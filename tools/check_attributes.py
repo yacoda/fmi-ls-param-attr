@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Check the fmi-ls-param-attr manifest of an FMU against the rules that the
-XML schema cannot express.
+"""Check the fmi-ls-param-attr annotations and manifest of an FMU against the
+rules of the specification that the XML schemas cannot express.
 
-Usage: check_manifest.py model.fmu
-       check_manifest.py modelDescription.xml fmi-ls-manifest.xml
+Usage: check_attributes.py model.fmu
+       check_attributes.py modelDescription.xml fmi-ls-manifest.xml
 """
 import sys
 import xml.etree.ElementTree as ET
@@ -16,42 +16,54 @@ LS_NAMESPACE = "{http://fmi-standard.org/fmi-ls-manifest}"
 FLOAT_TYPES = {"Float32", "Float64"}
 INTEGER_TYPES = {"Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64"}
 ATTRIBUTE_CAUSALITIES = {"parameter", "calculatedParameter", "structuralParameter"}
+ATTRIBUTES = ("Min", "Max", "Nominal", "Start")
 
 
 def dimensions(variable):
     return [(d.get("start"), d.get("valueReference")) for d in variable.findall("Dimension")]
 
 
+def annotations(variable):
+    """The annotations of type LS_NAME of a variable."""
+    return [a for a in variable.findall("Annotations/Annotation") if a.get("type") == LS_NAME]
+
+
 def check(model_description, manifest):
-    """Return the list of rule violations, empty if the manifest is valid."""
+    """Return the list of rule violations, empty if the FMU is valid."""
     errors = []
     variables = {v.get("valueReference"): v for v in model_description.find("ModelVariables")}
 
     name = manifest.get(LS_NAMESPACE + "fmi-ls-name")
     if name != LS_NAME:
-        errors.append(f"fmi-ls-name is '{name}', expected '{LS_NAME}'")
+        errors.append(f"fmi-ls-name of the manifest is '{name}', expected '{LS_NAME}'")
 
-    seen = set()
-    for entry in manifest.findall("Variable"):
-        vr = entry.get("valueReference")
-        target = variables.get(vr)
-        if target is None:
-            errors.append(f"Variable valueReference={vr} is not in ModelVariables")
+    for vr, target in variables.items():
+        found = annotations(target)
+        if not found:
             continue
         where = f"Variable '{target.get('name')}'"
-        if vr in seen:
-            errors.append(f"{where} has more than one Variable element")
-        seen.add(vr)
+        if len(found) > 1:
+            errors.append(f"{where} has more than one annotation of type {LS_NAME}")
 
-        attributes = [e for e in entry if e.tag in ("Min", "Max", "Nominal")]
+        elements = list(found[0])
+        attributes = [e for e in elements if e.tag in ATTRIBUTES]
+        for e in elements:
+            if e.tag not in ATTRIBUTES:
+                errors.append(f"{where}: unknown element <{e.tag}> in the annotation")
         if not attributes:
-            errors.append(f"{where} has none of Min, Max and Nominal")
+            errors.append(f"{where}: the annotation has none of Min, Max, Nominal and Start")
+        for tag in ATTRIBUTES:
+            if sum(e.tag == tag for e in attributes) > 1:
+                errors.append(f"{where}: the annotation has more than one {tag}")
 
         for attribute in attributes:
             what = f"{where}, {attribute.tag}"
-            allowed = FLOAT_TYPES if attribute.tag == "Nominal" else FLOAT_TYPES | INTEGER_TYPES | {"Enumeration"}
+            allowed = FLOAT_TYPES if attribute.tag in ("Nominal", "Start") else FLOAT_TYPES | INTEGER_TYPES | {"Enumeration"}
             if target.tag not in allowed:
                 errors.append(f"{what}: not allowed for a variable of type {target.tag}")
+            if attribute.tag == "Start" and target.get("initial") != "approx":
+                errors.append(f"{what}: only allowed for a variable with initial=\"approx\", "
+                              f"not {target.get('initial', 'the default initial')}")
 
             attribute_vr = attribute.get("valueReference")
             holder = variables.get(attribute_vr)
@@ -66,10 +78,11 @@ def check(model_description, manifest):
             elif target.tag == "Enumeration" and holder.get("declaredType") != target.get("declaredType"):
                 errors.append(f"{what}: '{holder.get('name')}' has declaredType "
                               f"{holder.get('declaredType')}, expected {target.get('declaredType')}")
-            if holder.get("causality", "local") not in ATTRIBUTE_CAUSALITIES:
+            if (holder.get("causality", "local") not in ATTRIBUTE_CAUSALITIES
+                    and holder.get("variability") != "constant"):
                 errors.append(f"{what}: '{holder.get('name')}' has causality "
                               f"{holder.get('causality', 'local')}, expected parameter, "
-                              f"calculatedParameter or structuralParameter")
+                              f"calculatedParameter, structuralParameter or a constant")
             if dimensions(holder) and dimensions(holder) != dimensions(target):
                 errors.append(f"{what}: '{holder.get('name')}' is neither a scalar nor "
                               f"of the dimensions of the variable")
@@ -92,7 +105,8 @@ def main(args):
     for error in errors:
         print("error:", error)
     if not errors:
-        print("OK:", len(manifest.findall("Variable")), "variable(s) with parameter-dependent attributes")
+        n = sum(bool(annotations(v)) for v in model_description.find("ModelVariables"))
+        print("OK:", n, "variable(s) with parameter-dependent attributes")
     return 1 if errors else 0
 
 

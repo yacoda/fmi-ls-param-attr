@@ -47,8 +47,8 @@ jobs:
           cmake -S reference-FMUs -B build/cmake
           cmake --build build/cmake
 
-      - name: Check the manifest rules
-        run: python3 tools/check_manifest.py build/cmake/fmus/Tank.fmu
+      - name: Check the rules of the layered standard
+        run: python3 tools/check_attributes.py build/cmake/fmus/Tank.fmu
 
       - name: Test
         run: |

@@ -4,7 +4,7 @@
   xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/modelica/fmi-standard/v3.0.2/schema/fmi3ModelDescription.xsd"
   fmiVersion="3.0"
   modelName="Tank"
-  description="Tank with a level-dependent outflow, an ODE whose level limits depend on parameters"
+  description="Tank with two outlets that starts in equilibrium, an ODE whose attributes depend on parameters"
   generationTool="Reference FMUs (development build)"
   instantiationToken="{5E2D7C41-9A3F-4B68-A1D0-3C7F5E9B2A64}">
 
@@ -27,18 +27,28 @@
       name="time"
       valueReference="0"
       causality="independent" />
-    <!-- min, max and nominal are the values for the default parameters.
-         The manifest of fmi-ls-param-attr gives the variables that hold
-         their values for any parameters. -->
+    <!-- start, min, max and nominal are the values for the default parameters.
+         The annotation of fmi-ls-param-attr gives the variables that hold
+         their values for any parameters. start is the guess for the
+         initial equation der(h) = 0. -->
     <Float64
       name="h"
       valueReference="1"
-      initial="exact"
-      start="1.0"
+      initial="approx"
+      start="3.0"
       min="0.5"
       max="3.0"
       nominal="2.5"
-      description="Water level" />
+      description="Water level">
+      <Annotations>
+        <Annotation type="com.yacoda.fmi-ls-param-attr">
+          <Min valueReference="7" />     <!-- h_b, a parameter -->
+          <Max valueReference="8" />     <!-- h_t, a parameter -->
+          <Nominal valueReference="9" /> <!-- h_range = h_t - h_b, a calculated parameter -->
+          <Start valueReference="8" />   <!-- h_t, the guess for the initial equation der(h) = 0 -->
+        </Annotation>
+      </Annotations>
+    </Float64>
     <Float64
       name="der(h)"
       valueReference="2"
@@ -50,13 +60,24 @@
       start="0.0"
       min="0.0"
       description="Inflow" />
+    <!-- max and nominal differ per element; the literals hold for all elements:
+         max is the largest element for the default parameters, nominal is
+         left out. -->
     <Float64
       name="q_out"
       valueReference="4"
       causality="output"
       min="0.0"
       max="1.0"
-      description="Outflow" />
+      description="Outflows of the outlets">
+      <Annotations>
+        <Annotation type="com.yacoda.fmi-ls-param-attr">
+          <Max valueReference="10" />     <!-- q_out_max[2], a tunable calculated parameter -->
+          <Nominal valueReference="11" /> <!-- q_out_nominal[2], a constant -->
+        </Annotation>
+      </Annotations>
+      <Dimension start="2" />
+    </Float64>
     <Float64
       name="A"
       valueReference="5"
@@ -71,8 +92,10 @@
       causality="parameter"
       variability="tunable"
       initial="exact"
-      start="0.4"
-      description="Outflow coefficient" />
+      start="0.4 0.2"
+      description="Outflow coefficients of the outlets">
+      <Dimension start="2" />
+    </Float64>
     <Float64
       name="h_b"
       valueReference="7"
@@ -100,7 +123,17 @@
       valueReference="10"
       causality="calculatedParameter"
       variability="tunable"
-      description="c*(h_t - h_b), the max attribute of q_out" />
+      description="c*(h_t - h_b), the max attribute of q_out">
+      <Dimension start="2" />
+    </Float64>
+    <Float64
+      name="q_out_nominal"
+      valueReference="11"
+      variability="constant"
+      start="0.5 0.25"
+      description="The nominal attribute of q_out">
+      <Dimension start="2" />
+    </Float64>
   </ModelVariables>
 
   <ModelStructure>
@@ -108,16 +141,22 @@
     <Output valueReference="4"
       dependencies="1"
       dependenciesKind="dependent" />
-    <!-- der(h) = (q_in - q_out)/A -->
+    <!-- der(h) = (q_in - sum(q_out))/A -->
     <ContinuousStateDerivative valueReference="2"
       dependencies="1 3"
       dependenciesKind="dependent dependent" />
-    <InitialUnknown valueReference="2"
-      dependencies="1 3 5 6 7"
-      dependenciesKind="dependent dependent dependent dependent dependent" />
-    <InitialUnknown valueReference="4"
-      dependencies="1 6 7"
+    <!-- At initialization der(h) = 0, so der(h) depends on nothing,
+         h = h_b + q_in/sum(c) and q_out = c*q_in/sum(c).
+         The guess for h does not appear: it does not change the solution. -->
+    <InitialUnknown valueReference="1"
+      dependencies="3 6 7"
       dependenciesKind="dependent dependent dependent" />
+    <InitialUnknown valueReference="2"
+      dependencies=""
+      dependenciesKind="" />
+    <InitialUnknown valueReference="4"
+      dependencies="3 6"
+      dependenciesKind="dependent dependent" />
     <!-- h_range = h_t - h_b -->
     <InitialUnknown valueReference="9"
       dependencies="7 8"
